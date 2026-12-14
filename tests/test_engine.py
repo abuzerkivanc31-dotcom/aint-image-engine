@@ -1,0 +1,156 @@
+import json
+
+import pytest
+
+from aint_img import budget, cli, engine, prompt, qa
+from aint_img.providers import CloudflareProvider, GenerationRequest, ProviderError, QuotaExceeded
+from conftest import FakeSession, make_png
+
+
+# ---------- Prompt ----------
+def test_prompt_strips_hype_and_adds_documentary_recipe():
+    p = prompt.build_prompt("a stunning, breathtaking 8k masterpiece go-kart hall", "foto")
+    low = p.lower()
+    for bad in ("stunning", "breathtaking", "8k", "masterpiece"):
+        assert bad not in low
+    assert "documentary" in low and "go-kart hall" in low and "film grain" in low
+
+
+def test_prompt_raw_untouched_and_unknown_style():
+    assert prompt.build_prompt("exact text", raw=True) == "exact text"
+    with pytest.raises(ValueError):
+        prompt.build_prompt("x", "nope")
+
+
+# ---------- Budget ----------
+def test_estimates_match_price_page():
+    assert budget.estimate_neurons("flux-2-klein-4b", 1024, 1024) == pytest.approx(26.05 * 4)
+    assert budget.estimate_neurons("flux-2-klein-9b", 1024, 1024) == pytest.approx(1363.64)
+    assert budget.estimate_neurons("flux-2-klein-9b", 1344, 768) == pytest.approx(1363.64)  # < 1 MP
+    assert budget.estimate_neurons("flux-1-schnell", 1024, 1024, steps=4) == pytest.approx(4.8 * 4 + 9.6 * 4)
+
+
+def test_ledger_blocks_before_exceeding(home):
+    led = budget.Ledger(cap=100)
+    led.record(90, "m", "p")
+    assert led.remaining() == 10
+    with pytest.raises(budget.BudgetExceeded):
+        led.check(11)
+    led.check(10)
+
+
+# ---------- Provider ----------
+def test_cloudflare_multipart_for_flux2_and_json_for_schnell(home):
+    s = FakeSession()
+    p = CloudflareProvider(token="t", session=s)
+    p.generate(GenerationRequest("hello", "flux-2-klein-4b", 1024, 1024))
+    _, url, kw = s.calls[-1]
+    assert url.endswith("/accounts/acc123456/ai/run/@cf/black-forest-labs/flux-2-klein-4b")
+    assert "files" in kw and "json" not in kw and kw["headers"]["Authorization"] == "Bearer t"
+    p.generate(GenerationRequest("hello", "flux-1-schnell"))
+    assert s.calls[-1][2]["json"] == {"prompt": "hello", "steps": 4}
+
+
+def test_cloudflare_edit_sends_input_images(home):
+    s = FakeSession()
+    CloudflareProvider(token="t", session=s).generate(
+        GenerationRequest("edit", "flux-2-klein-4b", input_images=[make_png(1), make_png(2)]))
+    assert {"input_image_0", "input_image_1"} <= set(s.calls[-1][2]["files"])
+
+
+def test_account_autodiscovery_and_placeholder_token(home, monkeypatch):
+    monkeypatch.delenv("CLOUDFLARE_ACCOUNT_ID")
+    s = FakeSession()
+    p = CloudflareProvider(session=s)
+    assert p.account_id() == "acc123456"
+    assert p.headers["Authorization"] == "Bearer proxy-injected"
+
+
+def test_quota_error_is_recognised(home):
+    s = FakeSession(error={"code": 4006, "message": "you have used up your daily free allocation of 10,000 neurons"},
+                    status=429)
+    with pytest.raises(QuotaExceeded):
+        CloudflareProvider(token="t", session=s).generate(GenerationRequest("x", "flux-2-klein-4b"))
+
+
+def test_other_errors_raise_provider_error(home):
+    s = FakeSession(error={"code": 1000, "message": "boom"}, status=500)
+    with pytest.raises(ProviderError):
+        CloudflareProvider(token="t", session=s).generate(GenerationRequest("x", "flux-2-klein-4b"))
+
+
+# ---------- Engine ----------
+def test_run_saves_image_metadata_and_ledger(home):
+    prov = CloudflareProvider(token="t", session=FakeSession())
+    led = budget.Ledger(cap=1000)
+    o = engine.run(engine.Job("indoor kart track", project="Raceland", slug="hero"), prov, led)
+    assert o.path.exists() and o.path.suffix == ".jpg"
+    meta = json.loads(o.path.with_suffix(".json").read_text())
+    assert meta["model"] == "flux-2-klein-4b" and "documentary" in meta["prompt"].lower()
+    assert led.used_today() == pytest.approx(o.neurons)
+
+
+def test_run_refuses_over_budget_without_calling_api(home):
+    s = FakeSession()
+    led = budget.Ledger(cap=10)
+    with pytest.raises(budget.BudgetExceeded):
+        engine.run(engine.Job("x"), CloudflareProvider(token="t", session=s), led)
+    assert s.calls == []
+
+
+def test_quota_response_locks_ledger(home):
+    s = FakeSession(error={"message": "daily free allocation used"}, status=429)
+    led = budget.Ledger(cap=1000)
+    o = engine.run(engine.Job("x"), CloudflareProvider(token="t", session=s), led)
+    assert o.error and o.path is None and led.remaining() == 0
+
+
+def test_duplicate_detection(home):
+    prov = CloudflareProvider(token="t", session=FakeSession(image=make_png(5, (1024, 1024))))
+    led = budget.Ledger(cap=1000)
+    first = engine.run(engine.Job("a", project="P"), prov, led)
+    second = engine.run(engine.Job("b", project="P"), prov, led)
+    assert first.qa.passed
+    assert any("identisch" in i for i in second.qa.issues)
+
+
+def test_qa_flags_small_and_flat_images():
+    from PIL import Image
+    import io
+    buf = io.BytesIO()
+    Image.new("RGB", (200, 200), (128, 128, 128)).save(buf, "PNG")
+    r = qa.check(buf.getvalue())
+    assert not r.passed and any("Aufloesung" in i for i in r.issues) and any("unscharf" in i for i in r.issues)
+
+
+# ---------- CLI ----------
+def test_cli_dry_run_makes_no_calls_and_reports_cost(home, capsys):
+    assert cli.main(["generate", "old garage interior", "--dry-run", "--json", "--aspect", "16:9"]) == 0
+    out = json.loads(capsys.readouterr().out)
+    assert out["dry_run"] and out["jobs"][0]["size"] == [1344, 768] and out["total_neurons"] > 0
+
+
+def test_cli_series_dry_run(home, capsys, tmp_path):
+    plan = tmp_path / "plan.json"
+    plan.write_text(json.dumps({"project": "Raceland", "shots": [
+        {"slug": "a", "subject": "track"}, {"slug": "b", "subject": "karts", "quality": "best"}]}))
+    assert cli.main(["series", str(plan), "--dry-run", "--json"]) == 0
+    out = json.loads(capsys.readouterr().out)
+    assert [j["model"] for j in out["jobs"]] == ["flux-2-klein-4b", "flux-2-klein-9b"]
+
+
+def test_cli_blocks_when_over_budget(home, capsys, monkeypatch):
+    monkeypatch.setenv("AINT_IMG_DAILY_CAP", "50")
+    assert cli.main(["generate", "x", "--quality", "best"]) == 3
+    assert "STOPP" in capsys.readouterr().out
+
+
+def test_install_skill_is_idempotent(tmp_path):
+    ch = tmp_path / "claude"
+    (ch).mkdir()
+    (ch / "CLAUDE.md").write_text("# Meine Regeln\n")
+    for _ in range(2):
+        assert cli.main(["install-skill", "--claude-home", str(ch)]) == 0
+    md = (ch / "CLAUDE.md").read_text()
+    assert md.count("aint-img:start") == 1 and "# Meine Regeln" in md
+    assert (ch / "skills" / "bild-erstellen" / "SKILL.md").exists()

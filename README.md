@@ -3,6 +3,15 @@
 Kostenlose, natuerlich wirkende Bilder per Claude-Code-Skill. Generator: **FLUX.2 auf Cloudflare Workers AI**
 (10.000 Neurons/Tag gratis). Die Engine stoppt bei 9.000 Neurons/Tag und erzeugt nie kostenpflichtige Aufrufe.
 
+## Als Plugin (empfohlen, auch iPad/Handy ueber Claude Code im Web)
+Dieses Repo ist Plugin und Marketplace zugleich:
+```
+/plugin marketplace add abuzerkivanc31-dotcom/aint-image-engine
+/plugin install aint-image-engine@aint-tools
+```
+Beim Sessionstart installiert ein Hook die Engine und gibt Claude die Regel mit, Bilder zu erzeugen.
+Den Cloudflare-Token legst du in der Umgebung ab (siehe Einrichtung), nie im Plugin.
+
 ## Einrichtung
 1. Cloudflare-Dashboard -> AI -> Workers AI -> *Use REST API* -> API-Token (Workers AI Read + Edit).
 2. Umgebung setzen (nie ins Repo): `CLOUDFLARE_API_TOKEN`, optional `CLOUDFLARE_ACCOUNT_ID`.

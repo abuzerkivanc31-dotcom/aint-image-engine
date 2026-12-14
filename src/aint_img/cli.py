@@ -134,7 +134,11 @@ def cmd_doctor(args) -> int:
 
 
 def cmd_install_skill(args) -> int:
-    src = Path(__file__).resolve().parents[2] / "skill" / "SKILL.md"
+    src = Path(__file__).resolve().parents[2] / "skills" / "bild-erstellen" / "SKILL.md"
+    if not src.exists():
+        print("SKILL.md nicht gefunden (nur bei Installation aus dem Repo-Ordner moeglich). "
+              "Besser: das Plugin aus dem Repo nutzen.")
+        return 2
     home = Path(args.claude_home).expanduser()
     dst = home / "skills" / "bild-erstellen" / "SKILL.md"
     dst.parent.mkdir(parents=True, exist_ok=True)

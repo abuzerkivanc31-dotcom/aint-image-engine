@@ -9,8 +9,8 @@ Kostenlose Bilder, die nicht nach KI aussehen. Befehl: `aint-img`. Tageslimit ca
 Gratis-Neurons (Cloudflare), die Engine stoppt vorher selbst. Es entstehen keine Kosten.
 
 ## 0. Vorbereitung (nur wenn `aint-img` fehlt)
-- Pruefen: `aint-img budget`. Fehlt der Befehl: `pip install -e <Pfad zum Repo aint-image-engine>` bzw.
-  `pip install git+https://github.com/<konto>/aint-image-engine` und danach `aint-img doctor`.
+- Pruefen: `aint-img budget`. Das Plugin installiert die Engine beim Sessionstart selbst. Fehlt der Befehl
+  trotzdem: `python3 -m pip install <Plugin-Ordner>` (Pfad steht in der Hook-Meldung) und danach `aint-img doctor`.
 - `doctor` meldet fehlenden Token oder Account. Den Token nie im Chat abfragen: er liegt in der Umgebung
   (`CLOUDFLARE_API_TOKEN`, Workers AI Read+Edit; in Cloud-Sessions ueber ein Netzwerk-Secret fuer
   `api.cloudflare.com`, dann reicht `CLOUDFLARE_API_TOKEN=proxy-injected`).

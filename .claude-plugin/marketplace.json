@@ -1,0 +1,11 @@
+{
+  "name": "aint-tools",
+  "owner": { "name": "A-Intdesign" },
+  "plugins": [
+    {
+      "name": "aint-image-engine",
+      "source": "./",
+      "description": "Kostenlose, fotorealistische Bilder per Skill 'bild-erstellen' (Cloudflare Workers AI, FLUX.2)."
+    }
+  ]
+}

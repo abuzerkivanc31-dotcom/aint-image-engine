@@ -1,0 +1,6 @@
+{
+  "name": "aint-image-engine",
+  "version": "0.2.0",
+  "description": "A-Intdesign Image Engine: kostenlose, natuerlich wirkende Bilder (FLUX.2 auf Cloudflare Workers AI) per Skill 'bild-erstellen'.",
+  "author": { "name": "A-Intdesign" }
+}

@@ -154,3 +154,25 @@ def test_install_skill_is_idempotent(tmp_path):
     md = (ch / "CLAUDE.md").read_text()
     assert md.count("aint-img:start") == 1 and "# Meine Regeln" in md
     assert (ch / "skills" / "bild-erstellen" / "SKILL.md").exists()
+
+
+# ---------- Plugin-Paket ----------
+def test_plugin_files_are_valid():
+    import pathlib
+    root = pathlib.Path(__file__).resolve().parents[1]
+    plugin = json.loads((root / ".claude-plugin" / "plugin.json").read_text())
+    market = json.loads((root / ".claude-plugin" / "marketplace.json").read_text())
+    hooks = json.loads((root / "hooks" / "hooks.json").read_text())
+    assert plugin["name"] == "aint-image-engine"
+    assert market["plugins"][0]["name"] == plugin["name"] and market["plugins"][0]["source"] == "./"
+    assert hooks["hooks"]["SessionStart"][0]["hooks"][0]["command"].count("CLAUDE_PLUGIN_ROOT") == 1
+    skill = (root / "skills" / "bild-erstellen" / "SKILL.md").read_text()
+    assert skill.startswith("---\nname: bild-erstellen\ndescription:")
+
+
+def test_session_start_hook_never_fails_and_prints_rule():
+    import pathlib, subprocess
+    root = pathlib.Path(__file__).resolve().parents[1]
+    r = subprocess.run(["bash", str(root / "hooks" / "session-start.sh")], capture_output=True, text=True,
+                       env={"PATH": "/usr/bin:/bin:/usr/local/bin", "CLAUDE_PLUGIN_ROOT": str(root)})
+    assert r.returncode == 0 and "bild-erstellen" in r.stdout

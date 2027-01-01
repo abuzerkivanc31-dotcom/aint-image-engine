@@ -207,8 +207,7 @@ class GeminiSession:
     def __init__(self, status=200, payload=None, image=None):
         self.calls, self.status = [], status
         img = _b64.b64encode(image or make_png(3, (1024, 1024))).decode()
-        self.payload = payload if payload is not None else {
-            "candidates": [{"content": {"parts": [{"text": "ok"}, {"inlineData": {"mimeType": "image/png", "data": img}}]}}]}
+        self.payload = payload if payload is not None else {"data": [{"b64_json": img}], "model": "m"}
 
     def post(self, url, **kw):
         self.calls.append((url, kw))
@@ -217,13 +216,11 @@ class GeminiSession:
 
 def test_gemini_request_shape_and_parse(home):
     s = GeminiSession()
-    res = GeminiProvider(key="k", session=s).generate(
-        GenerationRequest("hello", "gemini-flash-image", input_images=[make_png(1)]))
+    res = GeminiProvider(key="k", session=s).generate(GenerationRequest("hello", "gemini-flash-image"))
     url, kw = s.calls[0]
-    assert url == "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-image:generateContent"
-    assert kw["headers"]["x-goog-api-key"] == "k"
-    parts = kw["json"]["contents"][0]["parts"]
-    assert parts[0] == {"text": "hello"} and "inline_data" in parts[1]
+    assert url == "https://generativelanguage.googleapis.com/v1beta/openai/images/generations"
+    assert kw["headers"]["Authorization"] == "Bearer k"
+    assert kw["json"] == {"model": "gemini-2.5-flash-image", "prompt": "hello", "n": 1, "response_format": "b64_json"}
     assert res.image[:4] == b"\x89PNG"
 
 
@@ -232,11 +229,13 @@ def test_gemini_errors(home):
         GeminiProvider(key="k", session=GeminiSession(429, {"error": {"status": "RESOURCE_EXHAUSTED", "message": "quota"}})) \
             .generate(GenerationRequest("x", "gemini-flash-image"))
     with pytest.raises(ProviderError):
-        GeminiProvider(key="k", session=GeminiSession(400, {"error": {"message": "API key not valid"}})) \
+        GeminiProvider(key="k", session=GeminiSession(400, [{"error": {"message": "API key not valid"}}])) \
             .generate(GenerationRequest("x", "gemini-flash-image"))
     with pytest.raises(ProviderError):
-        GeminiProvider(key="k", session=GeminiSession(200, {"candidates": [{"finishReason": "IMAGE_OTHER"}]})) \
-            .generate(GenerationRequest("x", "gemini-flash-image"))
+        GeminiProvider(key="k", session=GeminiSession(200, {"data": []})).generate(GenerationRequest("x", "gemini-flash-image"))
+    with pytest.raises(ProviderError):  # Bearbeitung nicht verfuegbar
+        GeminiProvider(key="k", session=GeminiSession()).generate(
+            GenerationRequest("x", "gemini-flash-image", input_images=[make_png(1)]))
 
 
 def _factory(cf_session, gem_session):

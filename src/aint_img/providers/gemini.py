@@ -1,8 +1,9 @@
-"""Google Gemini Bildmodelle ("Nano Banana") ueber die Gemini API.
-Endpunkt laut offizieller Doku (ai.google.dev/gemini-api/docs/image-generation):
-POST https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent
-Header x-goog-api-key. Antwort: candidates[0].content.parts[].inlineData.data (base64).
-Das Gratis-Kontingent fuer Bilder ist nicht sicher dokumentiert: Fehler 429 wird als QuotaExceeded gemeldet.
+"""Google Gemini Bildmodelle ("Nano Banana") ueber die OpenAI-kompatible Schnittstelle der Gemini API.
+POST https://generativelanguage.googleapis.com/v1beta/openai/images/generations  (Authorization: Bearer <Schluessel>)
+Live geprueft: Mit einem AI-Studio-Schluessel im Bearer-Header antwortet dieser Weg; der native
+generateContent-Weg lehnt den Bearer-Header ab (API_KEY_SERVICE_BLOCKED), dort waere x-goog-api-key noetig.
+Bildbearbeitung mit Referenzbildern wird darueber nicht angeboten.
+Fehler 429 wird als QuotaExceeded gemeldet (Gratis-Kontingent).
 """
 from __future__ import annotations
 
@@ -14,7 +15,7 @@ import requests
 from .. import budget
 from .base import GenerationRequest, GenerationResult, Provider, ProviderError, QuotaExceeded
 
-API = "https://generativelanguage.googleapis.com/v1beta"
+API = "https://generativelanguage.googleapis.com/v1beta/openai"
 
 
 class GeminiProvider(Provider):
@@ -30,26 +31,26 @@ class GeminiProvider(Provider):
         info = budget.MODELS.get(req.model)
         if info is None or info.provider != "gemini":
             raise ProviderError(f"Kein Gemini-Modell: {req.model}")
-        parts: list[dict] = [{"text": req.prompt}]
-        for img in req.input_images[:4]:
-            parts.append({"inline_data": {"mime_type": "image/png", "data": base64.b64encode(img).decode()}})
-        r = self.http.post(f"{API}/models/{info.name}:generateContent",
-                           headers={"x-goog-api-key": self.key, "Content-Type": "application/json"},
-                           json={"contents": [{"parts": parts}]}, timeout=self.timeout)
+        if req.input_images:
+            raise ProviderError("Gemini: Bildbearbeitung mit Referenzbildern ist ueber diesen Zugang nicht verfuegbar.")
+        r = self.http.post(f"{API}/images/generations",
+                           headers={"Authorization": f"Bearer {self.key}", "Content-Type": "application/json"},
+                           json={"model": info.name, "prompt": req.prompt, "n": 1,
+                                 "response_format": "b64_json"}, timeout=self.timeout)
         try:
             data = r.json()
         except ValueError:
             raise ProviderError(f"HTTP {r.status_code}: keine JSON-Antwort")
+        if isinstance(data, list):  # Fehler kommen hier teils als Liste
+            data = data[0] if data else {}
         if r.status_code >= 400:
             err = data.get("error", {}) if isinstance(data, dict) else {}
-            msg = err.get("message", r.text[:200])
-            if r.status_code == 429 or err.get("status") == "RESOURCE_EXHAUSTED":
+            msg = err.get("message", r.text[:200]) if isinstance(err, dict) else str(err)[:200]
+            status = err.get("status") if isinstance(err, dict) else None
+            if r.status_code == 429 or status == "RESOURCE_EXHAUSTED":
                 raise QuotaExceeded(f"Gemini-Kontingent: {msg}")
             raise ProviderError(f"Gemini HTTP {r.status_code}: {msg}")
-        for cand in data.get("candidates", []):
-            for part in (cand.get("content") or {}).get("parts", []):
-                inline = part.get("inlineData") or part.get("inline_data")
-                if inline and inline.get("data"):
-                    return GenerationResult(base64.b64decode(inline["data"]), req.model)
-        reason = (data.get("candidates") or [{}])[0].get("finishReason", "kein Bild in der Antwort")
-        raise ProviderError(f"Gemini lieferte kein Bild ({reason}).")
+        items = data.get("data") or []
+        if items and items[0].get("b64_json"):
+            return GenerationResult(base64.b64decode(items[0]["b64_json"]), req.model)
+        raise ProviderError("Gemini lieferte kein Bild.")

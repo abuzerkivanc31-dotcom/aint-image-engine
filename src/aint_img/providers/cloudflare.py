@@ -75,6 +75,10 @@ class CloudflareProvider(Provider):
             for i, img in enumerate(req.input_images[:4]):
                 fields[f"input_image_{i}"] = (f"in{i}.png", io.BytesIO(img), "image/png")
             r = self.http.post(url, headers=self.headers, files=fields, timeout=self.timeout)
+        elif info.json_size:  # Leonardo
+            body = {"prompt": req.prompt, "width": req.width, "height": req.height,
+                    info.steps_key: req.steps or info.default_steps}
+            r = self.http.post(url, headers=self.headers, json=body, timeout=self.timeout)
         else:
             body = {"prompt": req.prompt, "steps": req.steps or 4}
             r = self.http.post(url, headers=self.headers, json=body, timeout=self.timeout)

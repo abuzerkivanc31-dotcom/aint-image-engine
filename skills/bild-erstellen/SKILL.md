@@ -21,7 +21,7 @@ Gratis-Neurons (Cloudflare), die Engine stoppt vorher selbst. Es entstehen keine
 - Stil waehlen: `foto` (Standard), `interior`, `exterior`, `product`, `food`, `portrait`, `aerial`.
 - Format: `16:9` fuer Website-Header, `1:1`, `4:5`, `9:16` usw.
 - Qualitaet: `fast` (Standard, klein-4b, ca. 100 Bilder/Tag), `best` (klein-9b, ca. 6 Bilder/Tag, nur fuer
-  Hero-Bilder), `draft` (schnell, nur Ideen).
+  Hero-Bilder), `draft` (schnell, nur Ideen), `text` (Leonardo Phoenix: kann kurze Schrift/Schilder im Bild, aber nur ca. 2-3 Bilder/Tag im 16:9-Format, nur wenn Text im Bild wirklich noetig ist; Text kurz halten, lange Zeilen werden gekuerzt), `graphic` (Leonardo Lucid, Grafik/Mockups, ungetestet).
 - Bei Serien: Plan-JSON `{"project": "Kunde", "shots": [{"slug": "hero", "subject": "...", "aspect": "16:9"}, ...]}`
   schreiben und zuerst `aint-img series plan.json --dry-run` zeigen (Kosten und Prompts).
 

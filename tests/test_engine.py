@@ -176,3 +176,22 @@ def test_session_start_hook_never_fails_and_prints_rule():
     r = subprocess.run(["bash", str(root / "hooks" / "session-start.sh")], capture_output=True, text=True,
                        env={"PATH": "/usr/bin:/bin:/usr/local/bin", "CLAUDE_PLUGIN_ROOT": str(root)})
     assert r.returncode == 0 and "bild-erstellen" in r.stdout
+
+
+# ---------- Leonardo-Modelle ----------
+def test_leonardo_estimates_and_request_shape(home):
+    assert budget.estimate_neurons("leonardo-phoenix", 1024, 1024) == pytest.approx(530 * 4 + 10 * 20)
+    assert budget.estimate_neurons("leonardo-lucid", 1024, 1024, steps=10) == pytest.approx(636 * 4 + 120)
+    s = FakeSession()
+    CloudflareProvider(token="t", session=s).generate(GenerationRequest("sign", "leonardo-phoenix", 1024, 768))
+    _, url, kw = s.calls[-1]
+    assert url.endswith("/ai/run/@cf/leonardo/phoenix-1.0")
+    assert kw["json"] == {"prompt": "sign", "width": 1024, "height": 768, "num_steps": 20}
+    CloudflareProvider(token="t", session=s).generate(GenerationRequest("mock", "leonardo-lucid"))
+    assert s.calls[-1][2]["json"]["steps"] == 20 and "num_steps" not in s.calls[-1][2]["json"]
+
+
+def test_cli_text_quality_dry_run(home, capsys):
+    assert cli.main(["generate", "sign", "--quality", "text", "--dry-run", "--json"]) == 0
+    j = json.loads(capsys.readouterr().out)["jobs"][0]
+    assert j["model"] == "leonardo-phoenix" and j["neurons"] > 2000

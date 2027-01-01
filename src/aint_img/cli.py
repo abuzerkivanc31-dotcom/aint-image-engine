@@ -165,7 +165,8 @@ def build_parser() -> argparse.ArgumentParser:
         p.add_argument("--style", default="foto", choices=list(prompt_mod.STYLES))
         p.add_argument("--aspect", default="1:1", choices=list(prompt_mod.ASPECTS))
         p.add_argument("--quality", default="fast", choices=list(budget.QUALITY),
-                       help="draft=schnell, fast=klein-4b (Standard), best=klein-9b (~13x teurer im Limit)")
+                       help="draft=schnell, fast=klein-4b (Standard), best=klein-9b (~13x teurer), text=Leonardo Phoenix "
+                            "(Text im Bild, ~4 Bilder/Tag), graphic=Leonardo Lucid (Grafik/Mockups, ~3 Bilder/Tag)")
         p.add_argument("--raw", action="store_true", help="Prompt unveraendert senden")
         p.add_argument("--dry-run", action="store_true", help="nur Prompt und Kosten zeigen")
         p.add_argument("--json", action="store_true")

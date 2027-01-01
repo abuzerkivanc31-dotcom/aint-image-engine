@@ -25,6 +25,9 @@ class ModelInfo:
     name: str           # Workers-AI-Modell-ID
     multipart: bool     # FLUX.2 erwartet multipart/form-data
     fixed_steps: bool
+    steps_key: str = "steps"   # Leonardo-Modelle nutzen num_steps + width/height im JSON
+    default_steps: int | None = None
+    json_size: bool = False    # width/height im JSON-Body mitsenden
 
 
 MODELS: dict[str, ModelInfo] = {
@@ -32,10 +35,14 @@ MODELS: dict[str, ModelInfo] = {
     "flux-2-klein-4b": ModelInfo("@cf/black-forest-labs/flux-2-klein-4b", True, True),
     "flux-2-klein-9b": ModelInfo("@cf/black-forest-labs/flux-2-klein-9b", True, True),
     "flux-2-dev": ModelInfo("@cf/black-forest-labs/flux-2-dev", True, False),
+    # Leonardo (Partnermodelle): gut bei Text im Bild, aber teuer im Gratislimit (ca. 4 Bilder/Tag)
+    "leonardo-phoenix": ModelInfo("@cf/leonardo/phoenix-1.0", False, False, "num_steps", 20, True),
+    "leonardo-lucid": ModelInfo("@cf/leonardo/lucid-origin", False, False, "steps", 20, True),
 }
 
 # Qualitaetsstufen -> Modell
-QUALITY = {"draft": "flux-1-schnell", "fast": "flux-2-klein-4b", "best": "flux-2-klein-9b"}
+QUALITY = {"draft": "flux-1-schnell", "fast": "flux-2-klein-4b", "best": "flux-2-klein-9b",
+           "text": "leonardo-phoenix", "graphic": "leonardo-lucid"}
 
 
 def _tiles(w: int, h: int) -> int:
@@ -56,6 +63,9 @@ def estimate_neurons(model: str, width: int, height: int, steps: int | None = No
     if model == "flux-2-dev":
         s = steps or 20
         return 37.5 * (_tiles(width, height) + n_inputs) * s
+    if model in ("leonardo-phoenix", "leonardo-lucid"):
+        per_tile, per_step = (530.0, 10.0) if model == "leonardo-phoenix" else (636.0, 12.0)
+        return per_tile * _tiles(width, height) + per_step * (steps or MODELS[model].default_steps)
     raise KeyError(f"Unbekanntes Modell: {model}")
 
 

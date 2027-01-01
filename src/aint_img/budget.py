@@ -28,6 +28,7 @@ class ModelInfo:
     steps_key: str = "steps"   # Leonardo-Modelle nutzen num_steps + width/height im JSON
     default_steps: int | None = None
     json_size: bool = False    # width/height im JSON-Body mitsenden
+    provider: str = "cloudflare"
 
 
 MODELS: dict[str, ModelInfo] = {
@@ -38,11 +39,18 @@ MODELS: dict[str, ModelInfo] = {
     # Leonardo (Partnermodelle): gut bei Text im Bild, aber teuer im Gratislimit (ca. 4 Bilder/Tag)
     "leonardo-phoenix": ModelInfo("@cf/leonardo/phoenix-1.0", False, False, "num_steps", 20, True),
     "leonardo-lucid": ModelInfo("@cf/leonardo/lucid-origin", False, False, "steps", 20, True),
+    # Google Gemini (Gratis-Kontingent fuer Bilder unsicher; Einheit = 1 Bild)
+    "gemini-flash-image": ModelInfo("gemini-2.5-flash-image", False, False, provider="gemini"),
+    "gemini-flash-image-2": ModelInfo("gemini-3.1-flash-image", False, False, provider="gemini"),
 }
 
 # Qualitaetsstufen -> Modell
 QUALITY = {"draft": "flux-1-schnell", "fast": "flux-2-klein-4b", "best": "flux-2-klein-9b",
-           "text": "leonardo-phoenix", "graphic": "leonardo-lucid"}
+           "text": "leonardo-phoenix", "graphic": "leonardo-lucid", "gemini": "gemini-flash-image"}
+
+# Ausweichreihenfolge, wenn Tageslimit oder Kontingent erreicht sind
+FALLBACKS = {"fast": ["gemini"], "best": ["fast", "gemini"], "draft": ["fast"], "text": ["gemini"],
+             "graphic": ["gemini"], "gemini": ["fast"]}
 
 
 def _tiles(w: int, h: int) -> int:
@@ -66,6 +74,8 @@ def estimate_neurons(model: str, width: int, height: int, steps: int | None = No
     if model in ("leonardo-phoenix", "leonardo-lucid"):
         per_tile, per_step = (530.0, 10.0) if model == "leonardo-phoenix" else (636.0, 12.0)
         return per_tile * _tiles(width, height) + per_step * (steps or MODELS[model].default_steps)
+    if model.startswith("gemini"):
+        return 1.0  # Einheit: Bilder
     raise KeyError(f"Unbekanntes Modell: {model}")
 
 
@@ -114,3 +124,11 @@ class Ledger:
         for e in self._entries():
             out[e.get("project", "-")] = out.get(e.get("project", "-"), 0) + e.get("neurons", 0)
         return out
+
+
+def ledger_for(provider: str) -> "Ledger":
+    """Eigenes Ledger und Tageslimit je Anbieter. Gemini-Limit (Bilder/Tag) konservativ, per Umgebung aenderbar."""
+    import os
+    if provider == "gemini":
+        return Ledger(config.data_dir() / "ledger-gemini.jsonl", float(os.environ.get("AINT_IMG_GEMINI_DAILY_CAP", 20)))
+    return Ledger()

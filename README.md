@@ -21,6 +21,11 @@ Den Cloudflare-Token legst du in der Umgebung ab (siehe Einrichtung), nie im Plu
 4. `aint-img install-skill` kopiert den Skill nach `~/.claude/skills/bild-erstellen` und traegt eine Regel in
    `~/.claude/CLAUDE.md` ein, damit Claude in jedem Chat Bilder erzeugt (auch von selbst, wenn Seiten Bilder brauchen).
 
+## Weitere Anbieter
+- Leonardo Phoenix/Lucid (Cloudflare, `--quality text|graphic`): gut bei kurzem Text im Bild, aber nur ca. 2-3 Bilder/Tag.
+- Google Gemini (`--quality gemini`): Schluessel von aistudio.google.com/apikey als Netzwerk-Secret (Host `generativelanguage.googleapis.com`, Header `x-goog-api-key`) oder `GEMINI_API_KEY`. Gratis-Kontingent fuer Bilder ist nicht gesichert; Limit per `AINT_IMG_GEMINI_DAILY_CAP` (Standard 20 Bilder/Tag).
+- Automatisches Ausweichen bei erreichtem Limit: siehe `budget.FALLBACKS`.
+
 ## Benutzung
 ```
 aint-img generate "indoor go-kart track, visitors at a worn fence" --project Raceland --aspect 16:9

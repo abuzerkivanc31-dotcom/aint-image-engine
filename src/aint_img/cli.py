@@ -45,46 +45,50 @@ def _emit(args, payload: dict, text: str) -> None:
 
 
 def _run_jobs(args, jobs: list[engine.Job]) -> int:
-    ledger = budget.Ledger()
-    total = sum(engine.plan(j)[4] for j in jobs)
-    if args.dry_run:
-        rows = []
+    ledgers: dict = {}
+    if args.no_fallback:
         for j in jobs:
-            t, m, w, h, c = engine.plan(j)
-            rows.append({"slug": j.slug, "model": m, "size": [w, h], "neurons": round(c, 1), "prompt": t})
-        _emit(args, {"dry_run": True, "total_neurons": round(total, 1), "remaining": round(ledger.remaining(), 1),
+            j.fallback = False
+    plans = [engine.plan(j) for j in jobs]
+    if args.dry_run:
+        rows = [{"slug": j.slug, "model": m, "size": [w, h], "neurons": round(c, 1), "prompt": t,
+                 "provider": budget.MODELS[m].provider} for j, (t, m, w, h, c) in zip(jobs, plans)]
+        cf = budget.ledger_for("cloudflare")
+        total = sum(r["neurons"] for r in rows if r["provider"] == "cloudflare")
+        _emit(args, {"dry_run": True, "total_neurons": round(total, 1), "remaining": round(cf.remaining(), 1),
                      "jobs": rows},
-              "\n".join(f"- {r['model']} {r['size']} ~{r['neurons']} N\n  {r['prompt']}" for r in rows)
-              + f"\nGesamt ~{total:.0f} Neurons, uebrig heute ~{ledger.remaining():.0f}")
+              "\n".join(f"- {r['model']} {r['size']} ~{r['neurons']} Einheiten\n  {r['prompt']}" for r in rows)
+              + f"\nCloudflare gesamt ~{total:.0f} Neurons, uebrig heute ~{cf.remaining():.0f}")
         return 0
-    try:
-        ledger.check(total)
-    except budget.BudgetExceeded as e:
-        _emit(args, {"error": str(e)}, f"STOPP: {e}")
-        return 3
-    provider = get_provider("cloudflare")
-    results, failed = [], 0
+    results, failed, code = [], 0, 0
     for j in jobs:
         try:
-            o = engine.run(j, provider, ledger)
-        except (budget.BudgetExceeded, ProviderError) as e:
+            o = engine.run_with_fallback(j, ledgers=ledgers)
+        except budget.BudgetExceeded as e:
+            results.append({"slug": j.slug, "error": str(e)})
+            failed, code = failed + 1, 3
+            break
+        except ProviderError as e:
             results.append({"slug": j.slug, "error": str(e)})
             failed += 1
-            if isinstance(e, budget.BudgetExceeded):
-                break
             continue
         if o.error:
-            results.append({"slug": j.slug, "error": o.error})
+            results.append({"slug": j.slug, "error": o.error, "notes": o.notes})
             failed += 1
             break
-        results.append({"slug": j.slug, "path": str(o.path), "model": o.model, "neurons": round(o.neurons, 1),
-                        "qa_passed": o.qa.passed, "qa_issues": o.qa.issues, "prompt": o.prompt})
-    used = ledger.used_today()
-    _emit(args, {"results": results, "used_today": round(used, 1), "remaining": round(ledger.remaining(), 1)},
-          "\n".join((f"OK  {r['path']}" + (f"  [QA: {', '.join(r['qa_issues'])}]" if r.get("qa_issues") else ""))
-                    if "path" in r else f"FEHLER {r.get('slug')}: {r['error']}" for r in results)
-          + f"\nHeute ~{used:.0f} von {ledger.cap:.0f} Neurons genutzt.")
-    return 1 if failed else 0
+        results.append({"slug": j.slug, "path": str(o.path), "model": o.model, "tier": o.tier,
+                        "neurons": round(o.neurons, 1), "qa_passed": o.qa.passed, "qa_issues": o.qa.issues,
+                        "fallback_notes": o.notes, "prompt": o.prompt})
+    usage = {p: {"used": round(l.used_today(), 1), "remaining": round(l.remaining(), 1)} for p, l in ledgers.items()}
+    def line(r):
+        if "path" not in r:
+            return f"STOPP: {r['error']}" if code == 3 else f"FEHLER {r.get('slug')}: {r['error']}"
+        extra = f"  [QA: {', '.join(r['qa_issues'])}]" if r["qa_issues"] else ""
+        fb = f"  (ausgewichen: {'; '.join(r['fallback_notes'])})" if r["fallback_notes"] else ""
+        return f"OK  {r['path']}  [{r['tier']}]{extra}{fb}"
+    _emit(args, {"results": results, "usage": usage},
+          "\n".join(line(r) for r in results) + "\n" + "  ".join(f"{p}: ~{u['used']:.0f} genutzt, ~{u['remaining']:.0f} uebrig" for p, u in usage.items()))
+    return code or (1 if failed else 0)
 
 
 def cmd_generate(args) -> int:
@@ -113,11 +117,14 @@ def cmd_series(args) -> int:
 
 
 def cmd_budget(args) -> int:
-    ledger = budget.Ledger()
-    _emit(args, {"used_today": round(ledger.used_today(), 1), "cap": ledger.cap,
-                 "remaining": round(ledger.remaining(), 1), "per_project": ledger.per_project()},
-          f"Heute genutzt ~{ledger.used_today():.0f} / {ledger.cap:.0f} Neurons (uebrig ~{ledger.remaining():.0f}).\n"
-          + "\n".join(f"  {p}: ~{n:.0f}" for p, n in ledger.per_project().items()))
+    data, lines = {}, []
+    for name, unit in (("cloudflare", "Neurons"), ("gemini", "Bilder")):
+        led = budget.ledger_for(name)
+        data[name] = {"used_today": round(led.used_today(), 1), "cap": led.cap,
+                      "remaining": round(led.remaining(), 1), "per_project": led.per_project()}
+        lines.append(f"{name}: heute ~{led.used_today():.0f} / {led.cap:.0f} {unit} (uebrig ~{led.remaining():.0f})")
+        lines += [f"    {p}: ~{n:.0f}" for p, n in led.per_project().items()]
+    _emit(args, data, "\n".join(lines))
     return 0
 
 
@@ -166,9 +173,10 @@ def build_parser() -> argparse.ArgumentParser:
         p.add_argument("--aspect", default="1:1", choices=list(prompt_mod.ASPECTS))
         p.add_argument("--quality", default="fast", choices=list(budget.QUALITY),
                        help="draft=schnell, fast=klein-4b (Standard), best=klein-9b (~13x teurer), text=Leonardo Phoenix "
-                            "(Text im Bild, ~4 Bilder/Tag), graphic=Leonardo Lucid (Grafik/Mockups, ~3 Bilder/Tag)")
+                            "(Text im Bild, ~2-3 Bilder/Tag), graphic=Leonardo Lucid (Grafik/Mockups), gemini=Google Gemini")
         p.add_argument("--raw", action="store_true", help="Prompt unveraendert senden")
         p.add_argument("--dry-run", action="store_true", help="nur Prompt und Kosten zeigen")
+        p.add_argument("--no-fallback", action="store_true", help="nicht auf andere Anbieter ausweichen")
         p.add_argument("--json", action="store_true")
 
     g = sub.add_parser("generate", help="Bild(er) erzeugen")

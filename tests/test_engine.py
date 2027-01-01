@@ -141,7 +141,7 @@ def test_cli_series_dry_run(home, capsys, tmp_path):
 
 def test_cli_blocks_when_over_budget(home, capsys, monkeypatch):
     monkeypatch.setenv("AINT_IMG_DAILY_CAP", "50")
-    assert cli.main(["generate", "x", "--quality", "best"]) == 3
+    assert cli.main(["generate", "x", "--quality", "best", "--no-fallback"]) == 3
     assert "STOPP" in capsys.readouterr().out
 
 
@@ -195,3 +195,79 @@ def test_cli_text_quality_dry_run(home, capsys):
     assert cli.main(["generate", "sign", "--quality", "text", "--dry-run", "--json"]) == 0
     j = json.loads(capsys.readouterr().out)["jobs"][0]
     assert j["model"] == "leonardo-phoenix" and j["neurons"] > 2000
+
+
+# ---------- Gemini + Ausweichkette ----------
+import base64 as _b64
+from conftest import FakeResponse
+from aint_img.providers import GeminiProvider
+
+
+class GeminiSession:
+    def __init__(self, status=200, payload=None, image=None):
+        self.calls, self.status = [], status
+        img = _b64.b64encode(image or make_png(3, (1024, 1024))).decode()
+        self.payload = payload if payload is not None else {
+            "candidates": [{"content": {"parts": [{"text": "ok"}, {"inlineData": {"mimeType": "image/png", "data": img}}]}}]}
+
+    def post(self, url, **kw):
+        self.calls.append((url, kw))
+        return FakeResponse(self.payload, self.status)
+
+
+def test_gemini_request_shape_and_parse(home):
+    s = GeminiSession()
+    res = GeminiProvider(key="k", session=s).generate(
+        GenerationRequest("hello", "gemini-flash-image", input_images=[make_png(1)]))
+    url, kw = s.calls[0]
+    assert url == "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-image:generateContent"
+    assert kw["headers"]["x-goog-api-key"] == "k"
+    parts = kw["json"]["contents"][0]["parts"]
+    assert parts[0] == {"text": "hello"} and "inline_data" in parts[1]
+    assert res.image[:4] == b"\x89PNG"
+
+
+def test_gemini_errors(home):
+    with pytest.raises(QuotaExceeded):
+        GeminiProvider(key="k", session=GeminiSession(429, {"error": {"status": "RESOURCE_EXHAUSTED", "message": "quota"}})) \
+            .generate(GenerationRequest("x", "gemini-flash-image"))
+    with pytest.raises(ProviderError):
+        GeminiProvider(key="k", session=GeminiSession(400, {"error": {"message": "API key not valid"}})) \
+            .generate(GenerationRequest("x", "gemini-flash-image"))
+    with pytest.raises(ProviderError):
+        GeminiProvider(key="k", session=GeminiSession(200, {"candidates": [{"finishReason": "IMAGE_OTHER"}]})) \
+            .generate(GenerationRequest("x", "gemini-flash-image"))
+
+
+def _factory(cf_session, gem_session):
+    def get(name):
+        return CloudflareProvider(token="t", session=cf_session) if name == "cloudflare" else \
+            GeminiProvider(key="k", session=gem_session)
+    return get
+
+
+def test_fallback_to_gemini_when_cloudflare_quota_gone(home):
+    cf = FakeSession(error={"message": "daily free allocation used"}, status=429)
+    gem = GeminiSession()
+    o = engine.run_with_fallback(engine.Job("kart track", project="P"), _factory(cf, gem))
+    assert o.tier == "gemini" and o.path.exists() and any("fast" in n for n in o.notes)
+    assert len(gem.calls) == 1 and budget.ledger_for("gemini").used_today() == 1
+
+
+def test_fallback_skips_gemini_without_valid_key(home):
+    cf = FakeSession(image=make_png(9, (1024, 1024)))
+    bad = GeminiSession(400, {"error": {"message": "API key not valid"}})
+    # gemini zuerst angefragt, Schluessel ungueltig -> weiter zu fast (Cloudflare)
+    o = engine.run_with_fallback(engine.Job("x", project="P", quality="gemini"), _factory(cf, bad))
+    assert o.tier == "fast" and any("gemini" in n for n in o.notes)
+
+
+def test_no_fallback_raises_on_budget(home, monkeypatch):
+    monkeypatch.setenv("AINT_IMG_DAILY_CAP", "1")
+    with pytest.raises(budget.BudgetExceeded):
+        engine.run_with_fallback(engine.Job("x", fallback=False), _factory(FakeSession(), GeminiSession()))
+
+
+def test_gemini_aspect_hint_in_prompt(home):
+    text, model, *_ = engine.plan(engine.Job("x", quality="gemini", aspect="16:9"))
+    assert model == "gemini-flash-image" and "16:9" in text

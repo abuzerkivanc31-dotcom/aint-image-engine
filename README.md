@@ -23,7 +23,7 @@ Den Cloudflare-Token legst du in der Umgebung ab (siehe Einrichtung), nie im Plu
 
 ## Weitere Anbieter
 - Leonardo Phoenix/Lucid (Cloudflare, `--quality text|graphic`): gut bei kurzem Text im Bild, aber nur ca. 2-3 Bilder/Tag.
-- Google Gemini (`--quality gemini`): Schluessel von aistudio.google.com/apikey als Netzwerk-Secret (Host `generativelanguage.googleapis.com`, Header `x-goog-api-key`) oder `GEMINI_API_KEY`. Gratis-Kontingent fuer Bilder ist nicht gesichert; Limit per `AINT_IMG_GEMINI_DAILY_CAP` (Standard 20 Bilder/Tag).
+- Google Gemini (`--quality gemini`): Schluessel von aistudio.google.com/apikey als Netzwerk-Secret vom Typ **Bearer** (Host `generativelanguage.googleapis.com`) oder `GEMINI_API_KEY`. Ein `x-goog-api-key`-Eintrag passt nicht zum aktuellen Code. Gratis-Kontingent fuer Bilder ist nicht gesichert; Limit per `AINT_IMG_GEMINI_DAILY_CAP` (Standard 20 Bilder/Tag).
 - Automatisches Ausweichen bei erreichtem Limit: siehe `budget.FALLBACKS`.
 
 ## Benutzung
